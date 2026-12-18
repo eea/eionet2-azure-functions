@@ -356,13 +356,13 @@ describe('reportnet3FlowsProcessor', () => {
     axios.default.request
       .mockResolvedValueOnce({
         data: {
-          totalRecords: 2,
+          totalRecords: 21,
           dataflows: mockFlowsPage1,
         },
       })
       .mockResolvedValueOnce({
         data: {
-          totalRecords: 2,
+          totalRecords: 21,
           dataflows: mockFlowsPage2,
         },
       });
