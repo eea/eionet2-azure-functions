@@ -106,6 +106,23 @@ describe('UserRemoval function', () => {
     expect(response.body).toContain('The removed users were logged in the Logging list');
   });
 
+  test.each(['true', 'false'])(
+    'returns an error response when the processor fails (applyRemove=%s)',
+    async (applyRemove) => {
+      const { handler, getConfiguration, processUserRemoval } = setupFunction();
+      const context = { log: jest.fn(), error: jest.fn() };
+      const request = { query: { get: jest.fn().mockReturnValue(applyRemove) } };
+
+      getConfiguration.mockResolvedValue({ UserListId: 'list-id' });
+      processUserRemoval.mockResolvedValue(new Error('page failed'));
+
+      const response = await handler(request, context);
+
+      expect(response.status).toBe(500);
+      expect(response.body).toContain('Function UserRemoval failed');
+    },
+  );
+
   test('returns default message when processor returns no rows', async () => {
     const { handler, getConfiguration, processUserRemoval } = setupFunction();
     const context = { log: jest.fn(), error: jest.fn() };

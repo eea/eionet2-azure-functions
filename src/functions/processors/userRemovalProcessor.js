@@ -9,9 +9,9 @@ const logging = require('../lib/logging'),
 
 //Entry point function for processing users that have signed it in Eionet
 let configuration;
-let users2Delete = [];
 async function processUserRemoval(context, config, applyRemove) {
   configuration = config;
+  const users2Delete = [];
   const filterDate = new Date(
     new Date().setDate(new Date().getDate() - configuration.RemoveNonSignedInUserNoOfDays),
   );
@@ -80,12 +80,12 @@ async function loadList(listId) {
 
   while (path) {
     const response = await apiGet(path, true);
-    if (response.success) {
-      result = result.concat(response.data.value);
-      path = response.data['@odata.nextLink'];
-    } else {
-      path = undefined;
+    //A failed page must not be swallowed: a partial listing would look like a complete one.
+    if (!response.success) {
+      throw response.error;
     }
+    result = result.concat(response.data.value);
+    path = response.data['@odata.nextLink'];
   }
   return result;
 }
@@ -96,12 +96,13 @@ async function loadSignInActivities() {
 
   while (path) {
     const response = await apiGet(path, true);
-    if (response.success) {
-      result = result.concat(response.data.value);
-      path = response.data['@odata.nextLink'];
-    } else {
-      path = undefined;
+    //A failed page must not be swallowed: a user missing from a partial listing would
+    //lose its sign-in activity and be selected for removal as never signed in.
+    if (!response.success) {
+      throw response.error;
     }
+    result = result.concat(response.data.value);
+    path = response.data['@odata.nextLink'];
   }
   return result;
 }
