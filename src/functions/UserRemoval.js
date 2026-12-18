@@ -14,6 +14,13 @@ app.http('UserRemoval', {
       if (config) {
         const result = await processUserRemoval(context, config, applyRemove);
 
+        if (result instanceof Error) {
+          return {
+            body: `Function UserRemoval failed. The error was logged in the Logging list.`,
+            status: 500,
+          };
+        }
+
         if (result && !applyRemove) {
           const stringResult = result
             .sort(

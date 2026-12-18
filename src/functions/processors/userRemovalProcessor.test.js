@@ -476,6 +476,99 @@ describe('userRemovalProcessor', () => {
     logSpy.mockRestore();
   });
 
+  test('processUserRemoval aborts without removing anyone when a sign-in activity page fails', async () => {
+    const { processor, apiGet, apiPatch, apiDelete, mappingHelper, tagHelper, logging } =
+      setupProcessor();
+    const config = {
+      UserListId: 'user-list-id',
+      OrganisationListId: 'org-list-id',
+      RemoveNonSignedInUserNoOfDays: 30,
+      UserRemovalLastSignInDateTime: '2023-08-01',
+    };
+    const pageError = new Error('Too many requests');
+
+    apiGet.mockImplementation((url) => {
+      if (url.includes('lists/user-list-id/items')) {
+        return Promise.resolve({
+          success: true,
+          data: {
+            value: [
+              {
+                id: '36',
+                createdDateTime: '2020-01-01',
+                fields: { Title: 'Active User', SignedIn: 1, ADUserId: 'active-user-id' },
+              },
+            ],
+          },
+        });
+      }
+      if (url.includes('lists/org-list-id/items')) {
+        return Promise.resolve({ success: true, data: { value: [] } });
+      }
+      if (url.includes('page2')) {
+        return Promise.resolve({ success: false, error: pageError });
+      }
+      if (url.includes('users?select=id,displayName,signInActivity')) {
+        return Promise.resolve({
+          success: true,
+          data: { value: [], '@odata.nextLink': 'https://graph/users?page2' },
+        });
+      }
+      return Promise.resolve({ success: false, data: null });
+    });
+    mappingHelper.initialize.mockResolvedValue();
+    tagHelper.initialize.mockResolvedValue();
+
+    const result = await processor.processUserRemoval({ log: jest.fn() }, config, true);
+
+    expect(result).toBe(pageError);
+    expect(apiPatch).not.toHaveBeenCalled();
+    expect(apiDelete).not.toHaveBeenCalled();
+    expect(logging.error).toHaveBeenCalledWith(
+      config,
+      pageError,
+      'UserRemoval',
+      undefined,
+      undefined,
+      logging.PRIORITY.HIGH,
+    );
+  });
+
+  test('processUserRemoval does not carry users over from a previous run', async () => {
+    const { processor, apiGet, mappingHelper, tagHelper } = setupProcessor();
+    const config = {
+      UserListId: 'user-list-id',
+      OrganisationListId: 'org-list-id',
+      RemoveNonSignedInUserNoOfDays: 30,
+      UserRemovalLastSignInDateTime: '2023-08-01',
+    };
+
+    apiGet.mockImplementation((url) => {
+      if (url.includes('lists/user-list-id/items')) {
+        return Promise.resolve({
+          success: true,
+          data: {
+            value: [
+              {
+                id: '1',
+                createdDateTime: '2020-01-01',
+                fields: { Title: 'Pending User', SignedIn: 0, ADUserId: 'pending-user-id' },
+              },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ success: true, data: { value: [] } });
+    });
+    mappingHelper.initialize.mockResolvedValue();
+    tagHelper.initialize.mockResolvedValue();
+
+    await processor.processUserRemoval({ log: jest.fn() }, config, false);
+    const result = await processor.processUserRemoval({ log: jest.fn() }, config, false);
+
+    expect(result).toHaveLength(1);
+  });
+
   test('processUserRemoval returns error when initialization fails', async () => {
     const { processor, mappingHelper, logging } = setupProcessor();
     const config = {

@@ -49,7 +49,9 @@ This function runs two processors described bellow:
 #### Consultation respondants
 Updates *Respondants* field on the consultation list. Each consultation has a reference to a list in the SECONDARY_SHAREPOINT_SITE_ID. From that list the countries are taken and updated in the Respondants field.
 
-    Filters: ConsultationListId not null and StartDate <= Current time and Closed >= Current time
+    Filters: ConsultationListId not null and StartDate <= Current time and (Closed >= Current time or Deadline >= Current time)
+
+The consultation keeps being checked after the Closed date, until its Deadline, so that entries added to the list after closing (e.g. by an EEA colleague) are still reflected in Respondants. Consultations without a Deadline stop being checked after the Closed date. Respondants is only updated when the set of countries has changed, to preserve the item version history.
 
 #### Meeting attendance
 Processes meetings from the "Events list" and extracts the participants from the Graph API attendance records. Saves the participants in the *Event participants list*.
@@ -127,6 +129,57 @@ Computed fields:
 
     Filters: none
 
+### GhostUserCleanup
+
+    Config key: AzureWebJobs.GhostUserCleanup.Disabled
+    Schedule key: GHOSTUSERCLEANUP_SCHEDULE (default weekly, Sunday 02:00)
+    ConfigurationListEntry: GhostUserRemovalApply
+
+Removes from the "User list" the users whose *ADUserId* no longer exists in Entra ID (users that left or were removed from the EEA tenant without going through the Eionet user management). Each removal is logged in the Logging list as "User <name> (<email>) removed as no longer in Entra ID", with the full list record in *ApiData* so it can be recreated if needed.
+
+The job runs as a dry run unless *GhostUserRemovalApply* is set to true in the configuration list: it then only logs "would be removed" entries, so the results can be checked before the removal is enabled.
+
+Safeguards, so that a wrong or incomplete answer from Microsoft Graph cannot erase the user base:
+* the user list and the Entra ID users are loaded completely or not at all: if any page fails, the job stops and logs a High priority error;
+* users without an *ADUserId*, or with an invalid one, are never removed;
+* if more than 20 users are not found in Entra ID, nobody is removed and a High priority error lists the candidates;
+* each candidate is checked again on its own: only an explicit "not found" answer from Graph confirms the removal, any other error (throttling, server or permission errors) keeps the user and is reported as a warning;
+* users still in the Entra ID recycle bin (deleted less than 30 days ago, can still be restored) are kept until Entra ID deletes them permanently.
+
+Requires the *User.Read.All* application permission (listing users and reading the Entra ID recycle bin).
+
+    Filters: none
+
+### UserMembershipUpdates
+
+    Config key: AzureWebJobs.UserMembershipUpdates.Disabled
+    Schedule key: USERMEMBERSHIPUPDATES_SCHEDULE (default daily, 04:00)
+    ConfigurationListEntry: NoOfUsersToProcessMembershipJob, UpdateAllTags, TagRemovalApply
+
+This function runs two processors described bellow:
+
+#### User membership
+Checks the Entra ID group membership of the signed-in users from the "User list" against the groups mapped to their *Membership* and *OtherMemberships* (plus the NFP and main Eionet groups for NFPs). Missing groups are added and the related tags are applied. Groups are only added, never removed. Each corrected user is logged in the Logging list. The job stops after *NoOfUsersToProcessMembershipJob* users with inconsistencies have been corrected (1 if the key is missing).
+
+    Filters: SignedIn = 1
+
+#### Tag cleanup
+Removes the tags that signed-in users from the "User list" should no longer have, in the teams of the mappings that have a tag and in the main Eionet team. Only the tags managed by the user management app are checked:
+* mapping tags: removed when the user no longer has the membership (in *Membership* or *OtherMemberships*);
+* *National-Focal-Points*: removed when the user is no longer an NFP;
+* country tags: the tag of the user's own country is always kept (also when the user no longer has any tagged membership, as in the user management app); the tags of other countries are removed.
+
+Tags created by hand (not in the mapping list and not a country name), people who are not in the "User list" and users who have not signed in yet are never touched. Each removal is logged in the Logging list as "Tag <tag> removed from user <name> (<email>)".
+
+The job runs as a dry run unless *TagRemovalApply* is set to true in the configuration list: it then only logs "would be removed" entries, so the results can be checked before the removal is enabled.
+
+Safeguards:
+* the users and the tags of each team are loaded completely or not at all: if any of these listings fails, nothing is removed and a High priority error is logged;
+* a tag whose members cannot be read (Microsoft Graph fails the listing when the tag still holds a user deleted from the tenant) is skipped and nothing is removed from it; the run ends with a warning that lists the skipped tags;
+* if more than 20 inconsistent tags are found in one run, nothing is removed and a High priority error lists the candidates.
+
+    Filters: SignedIn = 1
+
    
 ## Http trigger (On-demand) functions, to be run manually for specific cases
 
@@ -140,6 +193,8 @@ This job is designed to be run manually because of the confirmation required. Th
 Calling the job endpoint directly lists the users that can be removed.
 
 In order to remove the users it is necessary to add the key applyRemove with value true in the url.
+
+If loading the user list, the organisations or the sign-in activity fails, the job stops without removing anyone, logs a High priority error and returns an error response.
     
     Filters: ((SignedIn = 0 or SignedIn = null) and CreatedDateTime < CurrentTime - configuration.RemoveNonSignedInUserNoOfDays)
         OR (LastSuccesfullSignDate < configuration.UserRemovalLastSignInDateTime)

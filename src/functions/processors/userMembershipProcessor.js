@@ -36,8 +36,8 @@ async function processUsers(configuration) {
 //Load signed in users for processing.
 async function loadUsers(configuration) {
   let path = encodeURI(
-      `${apiConfigWithSite.uri}lists/${configuration.UserListId}/items?$expand=fields&$top=999&$filter=fields/SignedIn eq 1`,
-    ),
+    `${apiConfigWithSite.uri}lists/${configuration.UserListId}/items?$expand=fields&$top=999&$filter=fields/SignedIn eq 1`,
+  ),
     result = [];
 
   while (path) {
@@ -105,7 +105,7 @@ async function processUser(user, configuration) {
         ...new Set(updateAllTags ? tagMappings : inconsistentTagMappings),
       ];
 
-      tagHelper.applyTags(userFields, tagMappings2Process, updateAllTags);
+      await tagHelper.applyTags(userFields, tagMappings2Process, updateAllTags);
 
       if (inconsistentGroupIds.length) {
         await logging.info(

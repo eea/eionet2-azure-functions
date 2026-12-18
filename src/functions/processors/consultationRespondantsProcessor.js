@@ -7,6 +7,7 @@ const logging = require('../lib/logging'),
 //Entry-point function for processing consultation respondants
 let noOfUpdateRecords = 0;
 async function processConsultations(configuration) {
+  noOfUpdateRecords = 0;
   try {
     const consultations = await loadConsulations(configuration.ConsultationListId);
     console.log('Number of consultations for respondants loaded: ' + consultations.length);
@@ -30,9 +31,11 @@ async function loadConsulations(listId) {
       listId +
       "/items?$expand=fields&$top=999&$filter=fields/ConsultationListId ne null and fields/Startdate le '" +
       filterDate +
-      "' and fields/Closed ge '" +
+      "' and (fields/Closed ge '" +
       filterDate +
-      "'",
+      "' or fields/Deadline ge '" +
+      filterDate +
+      "')",
   );
   let result = [];
 
@@ -54,8 +57,19 @@ async function processConsultation(consultation, configuration) {
   const countries = await getCountries(configuration, consultationFields);
 
   if (countries.length) {
-    await patchConsultation(consultation.id, consultationFields, countries, configuration);
+    if (hasRespondantsChanged(consultationFields.Respondants, countries)) {
+      await patchConsultation(consultation.id, consultationFields, countries, configuration);
+    } else {
+      console.log(`No changes to consultation ${consultationFields.Title}. Skip patch`);
+    }
   }
+}
+
+function hasRespondantsChanged(existingRespondants, countries) {
+  const existing = [...new Set(existingRespondants || [])].sort(),
+    updated = [...countries].sort();
+
+  return JSON.stringify(existing) !== JSON.stringify(updated);
 }
 
 async function getCountries(configuration, consultation) {

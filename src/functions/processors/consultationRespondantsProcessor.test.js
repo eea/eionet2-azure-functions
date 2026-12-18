@@ -121,6 +121,123 @@ describe('consultationRespondantsProcessor', () => {
     );
   });
 
+  test('should load consultations that are open or not past their deadline', async () => {
+    apiGet.mockResolvedValue({
+      success: true,
+      data: { value: [] },
+    });
+
+    await processor.processConsultations({ ConsultationListId: 'consultation-list-id' });
+
+    const today = require('date-and-time').format(new Date(), 'YYYY-MM-DD'),
+      loadUrl = decodeURI(apiGet.mock.calls[0][0]);
+
+    expect(loadUrl).toContain(
+      `fields/Startdate le '${today}' and (fields/Closed ge '${today}' or fields/Deadline ge '${today}')`,
+    );
+  });
+
+  describe('change detection', () => {
+    const mockConfig = {
+      ConsultationListId: 'consultation-list-id',
+    };
+
+    const mockColumns = [{ name: 'Respondants', choice: { choices: ['RO', 'DE', 'FR'] } }];
+
+    const mockListData = [
+      { fields: { Country: 'RO' } },
+      { fields: { Country: 'DE' } },
+      { fields: { Country: 'RO' } },
+    ];
+
+    const mockApiGet = (respondants) => {
+      apiGet.mockImplementation((url) => {
+        if (url.includes('items?$expand=fields&$top=999&$filter=')) {
+          return Promise.resolve({
+            success: true,
+            data: {
+              value: [
+                {
+                  id: '1',
+                  fields: {
+                    Title: 'Test Consultation',
+                    ConsultationListId: 'list-123',
+                    Startdate: '2023-01-01',
+                    Closed: '2023-12-31',
+                    ...(respondants && { Respondants: respondants }),
+                  },
+                },
+              ],
+            },
+          });
+        } else if (url.includes('/columns')) {
+          return Promise.resolve({
+            success: true,
+            data: { value: mockColumns },
+          });
+        } else if (url.includes('lists/list-123/items')) {
+          return Promise.resolve({
+            success: true,
+            data: { value: mockListData },
+          });
+        }
+        return Promise.resolve({
+          success: true,
+          data: { value: [] },
+        });
+      });
+
+      apiPatch.mockResolvedValue({
+        success: true,
+        data: { id: 'updated-consultation' },
+      });
+    };
+
+    test('should not patch when respondants are unchanged, regardless of order', async () => {
+      mockApiGet(['DE', 'RO']);
+
+      await processor.processConsultations(mockConfig);
+
+      expect(apiPatch).not.toHaveBeenCalled();
+    });
+
+    test('should patch when a respondant was added', async () => {
+      mockApiGet(['RO']);
+
+      await processor.processConsultations(mockConfig);
+
+      expect(apiPatch).toHaveBeenCalledTimes(1);
+      expect(apiPatch).toHaveBeenCalledWith(
+        expect.stringContaining('consultation-list-id/items/1'),
+        expect.objectContaining({
+          fields: expect.objectContaining({ Respondants: ['RO', 'DE'] }),
+        }),
+      );
+    });
+
+    test('should patch when a respondant was removed', async () => {
+      mockApiGet(['RO', 'DE', 'FR']);
+
+      await processor.processConsultations(mockConfig);
+
+      expect(apiPatch).toHaveBeenCalledTimes(1);
+      expect(apiPatch).toHaveBeenCalledWith(
+        expect.stringContaining('consultation-list-id/items/1'),
+        expect.objectContaining({
+          fields: expect.objectContaining({ Respondants: ['RO', 'DE'] }),
+        }),
+      );
+    });
+
+    test('should patch when respondants are not set yet', async () => {
+      mockApiGet(undefined);
+
+      await processor.processConsultations(mockConfig);
+
+      expect(apiPatch).toHaveBeenCalledTimes(1);
+    });
+  });
+
   test('should handle API errors gracefully', async () => {
     const mockConfig = {
       ConsultationListId: 'consultation-list-id',
