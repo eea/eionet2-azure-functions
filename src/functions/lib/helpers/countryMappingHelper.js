@@ -24,7 +24,12 @@ function getCountryName(countryCode) {
   return countryMapping?.[countryCode];
 }
 
+function getCountryNames() {
+  return Object.values(countryMapping || {});
+}
+
 module.exports = {
   initialize: initialize,
   getCountryName: getCountryName,
+  getCountryNames: getCountryNames,
 };
